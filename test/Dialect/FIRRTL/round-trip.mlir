@@ -217,6 +217,18 @@ firrtl.module @PropertyListOps() {
   %concat = firrtl.list.concat %l0, %l1 : !firrtl.list<integer>
 }
 
+// CHECK-LABEL: firrtl.module @PropertyOptionOps
+firrtl.module @PropertyOptionOps(in %value: !firrtl.integer) {
+  // CHECK: firrtl.option.create : !firrtl.option<integer>
+  %none = firrtl.option.create : !firrtl.option<integer>
+
+  // CHECK: [[SOME:%.+]] = firrtl.option.create %value : !firrtl.option<integer>
+  %some = firrtl.option.create %value : !firrtl.option<integer>
+
+  // CHECK: firrtl.option.get_or_else [[SOME]], %value : !firrtl.option<integer>
+  %result = firrtl.option.get_or_else %some, %value : !firrtl.option<integer>
+}
+
 // CHECK-LABEL: firrtl.module @PropertyListLength
 firrtl.module @PropertyListLength(in %list: !firrtl.list<list<double>>,
                                  out %length: !firrtl.integer) {
@@ -566,6 +578,15 @@ firrtl.module @RegInitial(in %clock: !firrtl.clock, in %reset: !firrtl.uint<1>,
   %t = firrtl.reg %clock {initial = -1 : si8} : !firrtl.clock, !firrtl.sint<8>
 
   firrtl.matchingconnect %q, %r : !firrtl.uint<8>
+}
+
+// CHECK-LABEL: firrtl.module @Registries
+firrtl.module @Registries() {
+  // CHECK: %[[LOCAL:.*]] = firrtl.registry.create : !firrtl.registry<integer>
+  %0 = firrtl.registry.create : !firrtl.registry<integer>
+  %one = firrtl.integer 1
+  // CHECK: firrtl.registry.insert %[[LOCAL]],
+  firrtl.registry.insert %0, %one : !firrtl.registry<integer>
 }
 
 }

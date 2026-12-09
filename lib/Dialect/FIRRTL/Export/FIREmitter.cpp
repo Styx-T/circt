@@ -97,6 +97,8 @@ struct Emitter {
   void emitStatement(MatchingConnectOp op);
   void emitStatement(PropertyAssertOp op);
   void emitStatement(PropAssignOp op);
+  void emitStatement(RegistryInsertOp op);
+  void emitStatement(RegistryCreateOp op);
   void emitStatement(InstanceOp op);
   void emitStatement(InstanceChoiceOp op);
   void emitStatement(AttachOp op);
@@ -148,6 +150,7 @@ struct Emitter {
   void emitExpression(BoolConstantOp op);
   void emitExpression(DoubleConstantOp op);
   void emitExpression(ListCreateOp op);
+  void emitExpression(OptionCreateOp op);
   void emitExpression(UnresolvedPathOp op);
   void emitExpression(GenericIntrinsicOp op);
   void emitExpression(CatPrimOp op);
@@ -221,6 +224,12 @@ struct Emitter {
     if (failed(requireVersion(nextFIRVersion, op, "list length")))
       return;
     emitPrimExpr("list_length", op);
+  }
+
+  void emitExpression(OptionGetOrElseOp op) {
+    if (failed(requireVersion(nextFIRVersion, op, "option get or else")))
+      return;
+    emitPrimExpr("option_get_or_else", op);
   }
 
   void emitExpression(ListContainsOp op) {
@@ -894,12 +903,13 @@ void Emitter::emitStatementsInBlock(Block &block) {
         .Case<WhenOp, WireOp, RegOp, RegResetOp, NodeOp, StopOp, SkipOp,
               PrintFOp, FPrintFOp, FFlushOp, AssertOp, AssumeOp, CoverOp,
               ConnectOp, MatchingConnectOp, PropertyAssertOp, PropAssignOp,
-              InstanceOp, InstanceChoiceOp, AttachOp, MemOp, InvalidValueOp,
-              SeqMemOp, CombMemOp, MemoryPortOp, MemoryDebugPortOp,
-              MemoryPortAccessOp, DomainDefineOp, RefDefineOp, RefForceOp,
-              RefForceInitialOp, RefReleaseOp, RefReleaseInitialOp,
-              LayerBlockOp, GenericIntrinsicOp, DomainCreateAnonOp,
-              DomainCreateOp>([&](auto op) { emitStatement(op); })
+              RegistryInsertOp, RegistryCreateOp, InstanceOp, InstanceChoiceOp,
+              AttachOp, MemOp, InvalidValueOp, SeqMemOp, CombMemOp,
+              MemoryPortOp, MemoryDebugPortOp, MemoryPortAccessOp,
+              DomainDefineOp, RefDefineOp, RefForceOp, RefForceInitialOp,
+              RefReleaseOp, RefReleaseInitialOp, LayerBlockOp,
+              GenericIntrinsicOp, DomainCreateAnonOp, DomainCreateOp>(
+            [&](auto op) { emitStatement(op); })
         .Default([&](auto op) {
           startStatement();
           ps << "// operation " << PPExtString(op->getName().getStringRef());
@@ -1292,6 +1302,28 @@ void Emitter::emitStatement(PropertyAssertOp op) {
   emitLocationAndNewLine(op);
 }
 
+void Emitter::emitStatement(RegistryCreateOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  auto name = circuitNamespace.newName("_registry");
+  addValueName(op.getResult(), name);
+  startStatement();
+  ps << "registry " << PPExtString(name) << " : ";
+  emitType(op.getType());
+  emitLocationAndNewLine(op);
+}
+
+void Emitter::emitStatement(RegistryInsertOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  startStatement();
+  ps.scopedBox(PP::ibox2, [&]() {
+    ps << "registry_insert" << PP::space;
+    interleaveComma(op.getOperands());
+  });
+  emitLocationAndNewLine(op);
+}
+
 void Emitter::emitStatement(PropAssignOp op) {
   if (failed(requireVersion(FIRVersion(3, 1, 0), op, "properties")))
     return;
@@ -1652,7 +1684,8 @@ void Emitter::emitExpression(Value value) {
           UnresolvedPathOp, GenericIntrinsicOp, CatPrimOp, UnsafeDomainCastOp,
           ObjectAnyRefCastOp, DomainAnyRefCastOp, UnknownValueOp, IntegerAndOp,
           IntegerOrOp, IntegerNotOp, StringConcatOp, PropEqOp, ListLengthOp,
-          ListContainsOp, BoolAndOp, BoolOrOp, BoolXorOp,
+          ListContainsOp, OptionCreateOp, OptionGetOrElseOp, BoolAndOp,
+          BoolOrOp, BoolXorOp,
           // Reference expressions
           RefSendOp, RefResolveOp, RefSubOp, RWProbeOp, RefCastOp,
           // Format String expressions
@@ -1859,6 +1892,12 @@ void Emitter::emitExpression(ListCreateOp op) {
   return emitLiteralExpression(op.getType(), op.getElements());
 }
 
+void Emitter::emitExpression(OptionCreateOp op) {
+  if (failed(requireVersion(nextFIRVersion, op, "Options")))
+    return;
+  emitLiteralExpression(op.getType(), op->getOperands());
+}
+
 void Emitter::emitExpression(UnresolvedPathOp op) {
   if (failed(requireVersion({6, 0, 0}, op, "Paths")))
     return;
@@ -2053,6 +2092,11 @@ void Emitter::emitType(Type type, bool includeConst) {
       .Case<PathType>([&](PathType type) { ps << "Path"; })
       .Case<ListType>([&](ListType type) {
         ps << "List<";
+        emitType(type.getElementType());
+        ps << ">";
+      })
+      .Case<OptionType>([&](OptionType type) {
+        ps << "Option<";
         emitType(type.getElementType());
         ps << ">";
       })

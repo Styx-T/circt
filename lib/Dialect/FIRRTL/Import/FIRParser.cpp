@@ -284,6 +284,7 @@ struct FIRParser {
                               const Twine &message);
   ParseResult parseEnumType(FIRRTLType &result);
   ParseResult parseListType(FIRRTLType &result);
+  ParseResult parseOptionType(FIRRTLType &result);
   ParseResult parseRegistryType(FIRRTLType &result);
   ParseResult parseType(FIRRTLType &result, const Twine &message);
   // Parse a property type specifically.
@@ -925,6 +926,23 @@ ParseResult FIRParser::parseListType(FIRRTLType &result) {
   return success();
 }
 
+/// option-type ::= 'Option' '<' type-property '>'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRParser::parseOptionType(FIRRTLType &result) {
+  bool hasLAngle = getToken().is(FIRToken::langle_Option);
+  consumeToken();
+
+  PropertyType elementType;
+  if ((!hasLAngle &&
+       parseToken(FIRToken::less, "expected '<' in Option type")) ||
+      parsePropertyType(elementType, "expected Option element type") ||
+      parseToken(FIRToken::greater, "expected '>' in Option type"))
+    return failure();
+
+  result = OptionType::get(getContext(), elementType);
+  return success();
+}
+
 /// registry-type ::= 'Registry' '<' type '>'
 ParseResult FIRParser::parseRegistryType(FIRRTLType &result) {
   consumeToken(FIRToken::kw_Registry);
@@ -1275,6 +1293,12 @@ ParseResult FIRParser::parseType(FIRRTLType &result, const Twine &message) {
     result = ListType::get(getContext(), elementType);
     break;
   }
+
+  case FIRToken::kw_Option:
+  case FIRToken::langle_Option:
+    if (requireFeature(nextFIRVersion, "Options") || parseOptionType(result))
+      return failure();
+    break;
 
   case FIRToken::kw_Registry:
     if (requireFeature(missingSpecFIRVersion, "Registries") ||
@@ -2059,6 +2083,8 @@ private:
                          std::optional<int32_t> allocatedWidth = {});
   ParseResult parseListExp(Value &result);
   ParseResult parseListConcatExp(Value &result);
+  ParseResult parseOptionExp(Value &result);
+  ParseResult parseOptionGetOrElseExp(Value &result);
   ParseResult parseCatExp(Value &result);
   ParseResult parseStringConcatExp(Value &result);
   ParseResult parsePropEqExp(Value &result);
@@ -2160,6 +2186,8 @@ private:
   ParseResult parseProbe(Value &result);
   ParseResult parsePropAssert();
   ParseResult parsePropAssign();
+  ParseResult parseRegistryInsert();
+  ParseResult parseRegistryCreate();
   ParseResult parseRWProbe(Value &result);
   ParseResult parseLeadingExpStmt(Value lhs);
   ParseResult parseConnect();
@@ -2434,6 +2462,22 @@ ParseResult FIRStmtParser::parseExpImpl(Value &result, const Twine &message,
       return failure();
     break;
   }
+
+  case FIRToken::kw_Option:
+  case FIRToken::langle_Option:
+    if (requireFeature(nextFIRVersion, "Options"))
+      return failure();
+    if (isLeadingStmt)
+      return emitError("unexpected Option<>() as start of statement");
+    if (parseOptionExp(result))
+      return failure();
+    break;
+
+  case FIRToken::lp_option_get_or_else:
+    if (requireFeature(nextFIRVersion, "option get or else") ||
+        parseOptionGetOrElseExp(result))
+      return failure();
+    break;
 
   case FIRToken::lp_list_concat: {
     if (isLeadingStmt)
@@ -2849,6 +2893,67 @@ ParseResult FIRStmtParser::parseListExp(Value &result) {
   return success();
 }
 
+/// option-exp ::= option-type '(' exp? ')'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRStmtParser::parseOptionExp(Value &result) {
+  auto loc = getToken().getLoc();
+  FIRRTLType type;
+  if (parseOptionType(type) ||
+      parseToken(FIRToken::l_paren, "expected '(' in Option expression"))
+    return failure();
+
+  Value value;
+  if (!getToken().is(FIRToken::r_paren)) {
+    if (parseExp(value, "expected expression in Option expression"))
+      return failure();
+    auto elementType = cast<OptionType>(type).getElementType();
+    locationProcessor.setLoc(loc);
+    value = emitImplicitAnyRefCast(value, elementType);
+    if (value.getType() != elementType)
+      return emitError(loc, "unexpected expression of type ")
+             << value.getType() << " in Option expression of type "
+             << elementType;
+  }
+  if (parseToken(FIRToken::r_paren, "expected ')' in Option expression"))
+    return failure();
+
+  locationProcessor.setLoc(loc);
+  result = OptionCreateOp::create(builder, type, value);
+  return success();
+}
+
+/// option-get-or-else-exp ::= 'option_get_or_else' '(' exp ',' exp ')'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRStmtParser::parseOptionGetOrElseExp(Value &result) {
+  consumeToken(FIRToken::lp_option_get_or_else);
+  auto loc = getToken().getLoc();
+  Value option, defaultValue;
+  locationProcessor.setLoc(loc);
+  if (parseExp(option, "expected option expression in option_get_or_else") ||
+      parseToken(FIRToken::comma, "expected ','") ||
+      parseExp(defaultValue,
+               "expected default expression in option_get_or_else") ||
+      parseToken(FIRToken::r_paren, "expected ')'"))
+    return failure();
+
+  auto optionType = dyn_cast<OptionType>(option.getType());
+  if (!optionType)
+    return emitError(loc,
+                     "first operand of option_get_or_else must be an Option");
+
+  auto elementType = optionType.getElementType();
+  locationProcessor.setLoc(loc);
+  defaultValue = emitImplicitAnyRefCast(defaultValue, elementType);
+  if (defaultValue.getType() != elementType)
+    return emitError(loc, "option_get_or_else default type ")
+           << defaultValue.getType() << " does not match option element type "
+           << elementType;
+
+  locationProcessor.setLoc(loc);
+  result = OptionGetOrElseOp::create(builder, option, defaultValue);
+  return success();
+}
+
 /// list-concat-exp ::= 'list_concat' '(' exp* ')'
 ParseResult FIRStmtParser::parseListConcatExp(Value &result) {
   consumeToken(FIRToken::lp_list_concat);
@@ -2983,6 +3088,11 @@ ParseResult FIRStmtParser::parsePropEqExp(Value &result) {
     return emitError(
         loc,
         "rhs of prop_eq must be String, Bool, Integer, Inst, or AnyRef type");
+  // Mixed Class/AnyRef comparisons use AnyRef operands in the IR. Do not
+  // implicitly convert comparisons between different Class types.
+  locationProcessor.setLoc(loc);
+  lhs = emitImplicitAnyRefCast(lhs, rhs.getType());
+  rhs = emitImplicitAnyRefCast(rhs, lhs.getType());
   if (lhs.getType() != rhs.getType())
     return emitError(loc, "prop_eq operands must have the same type");
   if (type_isa<ClassType, AnyRefType>(lhs.getType()) &&
@@ -3240,6 +3350,10 @@ ParseResult FIRStmtParser::parseSimpleStmtImpl(unsigned stmtIndent) {
     if (requireFeature({3, 1, 0}, "properties"))
       return failure();
     return parsePropAssign();
+  case FIRToken::kw_registry_insert:
+    if (requireFeature(missingSpecFIRVersion, "Registries"))
+      return failure();
+    return parseRegistryInsert();
   case FIRToken::kw_invalidate:
     return parseInvalidate();
   case FIRToken::lp_printf:
@@ -3310,6 +3424,8 @@ ParseResult FIRStmtParser::parseSimpleStmtImpl(unsigned stmtIndent) {
     return parseInstanceChoice();
   case FIRToken::kw_object:
     return parseObject();
+  case FIRToken::kw_registry:
+    return parseRegistryCreate();
   case FIRToken::kw_cmem:
     return parseCombMem();
   case FIRToken::kw_smem:
@@ -4786,6 +4902,55 @@ ParseResult FIRStmtParser::parsePropAssert() {
 
   locationProcessor.setLoc(loc);
   PropertyAssertOp::create(builder, condition, message);
+  return success();
+}
+
+/// registry ::= 'registry' id ':' registry-type info?
+ParseResult FIRStmtParser::parseRegistryCreate() {
+  auto startTok = consumeToken(FIRToken::kw_registry);
+  if (auto isExpr = parseExpWithLeadingKeyword(startTok))
+    return *isExpr;
+  if (requireFeature(missingSpecFIRVersion, "Registries"))
+    return failure();
+  StringRef id;
+  PropertyType type;
+  if (parseId(id, "expected registry name") ||
+      parseToken(FIRToken::colon, "expected ':' in registry"))
+    return failure();
+  auto typeLoc = getToken().getLoc();
+  if (parsePropertyType(type, "expected registry type") || parseOptionalInfo())
+    return failure();
+  auto registryType = dyn_cast<RegistryType>(type);
+  if (!registryType)
+    return emitError(typeLoc, "registry requires a Registry type");
+  locationProcessor.setLoc(startTok.getLoc());
+  auto result = RegistryCreateOp::create(builder, registryType);
+  return moduleContext.addSymbolEntry(id, result.getResult(),
+                                      startTok.getLoc());
+}
+
+/// registry-insert ::= 'registry_insert' expr ',' expr info?
+ParseResult FIRStmtParser::parseRegistryInsert() {
+  auto startTok = consumeToken(FIRToken::kw_registry_insert);
+  if (auto isExpr = parseExpWithLeadingKeyword(startTok))
+    return *isExpr;
+  Value registry, element;
+  auto registryLoc = getToken().getLoc();
+  if (parseExp(registry, "expected registry in 'registry_insert'") ||
+      parseToken(FIRToken::comma, "expected ',' in 'registry_insert'") ||
+      parseExp(element, "expected element in 'registry_insert'") ||
+      parseOptionalInfo())
+    return failure();
+  auto type = dyn_cast<RegistryType>(registry.getType());
+  if (!type)
+    return emitError(registryLoc, "registry_insert requires a Registry type");
+  locationProcessor.setLoc(startTok.getLoc());
+  element = emitImplicitAnyRefCast(element, type.getElementType());
+  if (element.getType() != type.getElementType())
+    return emitError(startTok.getLoc(),
+                     "registry_insert element type does not match registry "
+                     "element type");
+  RegistryInsertOp::create(builder, registry, element);
   return success();
 }
 

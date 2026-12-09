@@ -1169,6 +1169,76 @@ circuit Top :
 ;// -----
 FIRRTL version 7.0.0
 
+circuit OptionOfHW:
+  public module OptionOfHW:
+    ; expected-error @below {{expected property type}}
+    input option : Option<UInt<1>>
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionWrongValue:
+  public module OptionWrongValue:
+    output option : Option<Integer>
+    ; expected-error @below {{unexpected expression of type '!firrtl.string' in Option expression of type '!firrtl.integer'}}
+    propassign option, Option<Integer>(String("wrong"))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionExtraValue:
+  public module OptionExtraValue:
+    output option : Option<Integer>
+    ; expected-error @below {{expected ')' in Option expression}}
+    propassign option, Option<Integer>(Integer(1), Integer(2))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionGetOrElseNotOption:
+  public module OptionGetOrElseNotOption:
+    output value : Integer
+    ; expected-error @below {{first operand of option_get_or_else must be an Option}}
+    propassign value, option_get_or_else(Integer(1), Integer(2))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionGetOrElseWrongDefault:
+  public module OptionGetOrElseWrongDefault:
+    output value : Integer
+    ; expected-error @below {{option_get_or_else default type '!firrtl.string' does not match option element type '!firrtl.integer'}}
+    propassign value, option_get_or_else(Option<Integer>(), String("wrong"))
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionTypeVersionError:
+  public module OptionTypeVersionError:
+    ; expected-error @below {{Options are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    input option : Option<Integer>
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionCreateVersionError:
+  public module OptionCreateVersionError:
+    output value : Integer
+    ; expected-error @below {{Options are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    node option = Option<Integer>()
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionGetOrElseVersionError:
+  public module OptionGetOrElseVersionError:
+    output value : Integer
+    ; expected-error @below {{option get or else are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    propassign value, option_get_or_else(Option<Integer>(), Integer(0))
+
+;// -----
+FIRRTL version 7.0.0
+
 circuit ListLengthNotList:
   public module ListLengthNotList:
     input value : Integer
@@ -1350,15 +1420,25 @@ circuit PropEqInvalidRhs:
 ;// -----
 FIRRTL version 7.0.0
 
-circuit PropEqClassAnyRefMismatch:
+circuit PropEqClassIntegerMismatch:
   class Foo:
     skip
 
-  public module PropEqClassAnyRefMismatch:
+  public module PropEqClassIntegerMismatch:
     input obj : Inst<Foo>
+    input integer : Integer
+    ; expected-error @below {{prop_eq operands must have the same type}}
+    propassert prop_eq(obj, integer), "type mismatch"
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit PropEqStringAnyRefMismatch:
+  public module PropEqStringAnyRefMismatch:
+    input string : String
     input ref : AnyRef
     ; expected-error @below {{prop_eq operands must have the same type}}
-    propassert prop_eq(obj, ref), "type mismatch"
+    propassert prop_eq(string, ref), "type mismatch"
 
 ;// -----
 FIRRTL version 7.0.0
@@ -2367,3 +2447,67 @@ circuit PropertyAssertNonStringMessage:
   public module PropertyAssertNonStringMessage:
     ; expected-error @below {{propassert message must be a string type}}
     propassert Bool(true), Integer(42)
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryInsertOldVersion:
+  public module RegistryInsertOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry_insert Integer(1), Integer(2)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryMissingComma:
+  public module RegistryMissingComma:
+    input items: Registry<Integer>
+    ; expected-error @+1 {{expected ',' in 'registry_insert'}}
+    registry_insert items Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongElement:
+  class RegistryItem:
+    output value: Integer
+    propassign value, Integer(1)
+  public module RegistryWrongElement:
+    input items: Registry<Integer>
+    object item of RegistryItem
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, item
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongTarget:
+  public module RegistryWrongTarget:
+    input items: Integer
+    ; expected-error @+1 {{registry_insert requires a Registry type}}
+    registry_insert items, Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongType:
+  public module RegistryWrongType:
+    ; expected-error @+1 {{registry requires a Registry type}}
+    registry items : Integer
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryCreateOldVersion:
+  public module RegistryCreateOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry items : Registry<Integer>
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryNonReferenceElement:
+  public module RegistryNonReferenceElement:
+    input items: Registry<AnyRef>
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, Integer(1)
