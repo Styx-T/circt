@@ -2233,6 +2233,9 @@ ParseResult ClassOp::parse(OpAsmParser &parser, OperationState &result) {
 }
 
 LogicalResult ClassOp::verify() {
+  if (getLinkonceOdr() && getVisibility() != SymbolTable::Visibility::Public)
+    return emitOpError("linkonce_odr requires public visibility");
+
   for (auto operand : getBodyBlock()->getArguments()) {
     auto type = operand.getType();
     if (!isa<PropertyType>(type)) {
@@ -4158,6 +4161,12 @@ void ObjectOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 //===----------------------------------------------------------------------===//
 // ObjectCreateOp
 //===----------------------------------------------------------------------===//
+
+void ObjectCreateOp::build(OpBuilder &builder, OperationState &state,
+                           ClassLike klass, StringRef name, ValueRange inputs) {
+  build(builder, state, klass.getInstanceType(),
+        StringAttr::get(builder.getContext(), name), inputs);
+}
 
 LogicalResult ObjectCreateOp::verify() {
   unsigned inputIndex = 0;
