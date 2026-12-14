@@ -58,10 +58,8 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 func.func @StorageAccess(%arg0: !arc.storage) {
   // CHECK-NEXT: arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
   // CHECK-NEXT: arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  // CHECK-NEXT: arc.storage.get %arg0[9001] : !arc.storage -> !arc.storage
   %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
   %1 = arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  %2 = arc.storage.get %arg0[9001] : !arc.storage -> !arc.storage
   return
 }
 
@@ -295,6 +293,16 @@ func.func @with_attr() {
   // CHECK: arc.sim.instantiate @sim_test as %{{.*}} attributes {foo = "foo"} {
   arc.sim.instantiate @sim_test as %model attributes {foo = "foo"} {}
   return
+}
+
+// CHECK-LABEL: func.func @run
+func.func @run() -> i64 {
+  // CHECK: [[STATUS:%.+]] = arc.sim.instantiate @sim_test as [[INST:%.+]] {
+  // CHECK-NEXT: arc.sim.run [[INST]] : !arc.sim.instance<@sim_test>
+  %0 = arc.sim.instantiate @sim_test as %model {
+    %1 = arc.sim.run %model : !arc.sim.instance<@sim_test>
+  }
+  return %0 : i64
 }
 
 // CHECK-LABEL: arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval{{$}}

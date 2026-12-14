@@ -69,14 +69,20 @@ void arcRuntimeDeleteInstance(ArcState *instance) {
 
 uint64_t arcRuntimeGetAPIVersion() { return ARC_RUNTIME_API_VERSION; }
 
-void arcRuntimeInitialize(ArcState *instance) {
-  getModelInstance(instance)->initialize();
+uint64_t arcRuntimeInitialize(ArcState *instance) {
+  return getModelInstance(instance)->initialize();
 }
 
-void arcRuntimeEval(ArcState *instance) { getModelInstance(instance)->eval(); }
+uint64_t arcRuntimeEval(ArcState *instance) {
+  return getModelInstance(instance)->eval();
+}
 
-void arcRuntimeFinalize(ArcState *instance) {
-  getModelInstance(instance)->finalize();
+uint64_t arcRuntimeRun(ArcState *instance) {
+  return getModelInstance(instance)->run();
+}
+
+uint64_t arcRuntimeFinalize(ArcState *instance) {
+  return getModelInstance(instance)->finalize();
 }
 
 ArcState *arcRuntimeGetStateFromModelState(uint8_t *modelState,
@@ -98,16 +104,20 @@ uint8_t *arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model,
   return statePtr->modelState;
 }
 
-void arcRuntimeIR_initialize(uint8_t *modelState) {
-  arcRuntimeInitialize(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_initialize(uint8_t *modelState) {
+  return arcRuntimeInitialize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
-void arcRuntimeIR_eval(uint8_t *modelState) {
-  arcRuntimeEval(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_eval(uint8_t *modelState) {
+  return arcRuntimeEval(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
-void arcRuntimeIR_finalize(uint8_t *modelState) {
-  arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_run(uint8_t *modelState) {
+  return arcRuntimeRun(arcRuntimeGetStateFromModelState(modelState, 0));
+}
+
+uint64_t arcRuntimeIR_finalize(uint8_t *modelState) {
+  return arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
 void arcRuntimeIR_deleteInstance(uint8_t *modelState) {
@@ -193,12 +203,17 @@ uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState) {
 #ifdef ARC_RUNTIME_JIT_BIND
 namespace circt::arc::runtime {
 
-static const APICallbacks apiCallbacksGlobal{
-    &arcRuntimeIR_allocInstance,   &arcRuntimeIR_deleteInstance,
-    &arcRuntimeIR_initialize,      &arcRuntimeIR_eval,
-    &arcRuntimeIR_finalize,        &arcRuntimeIR_format,
-    &arcRuntimeIR_formatToStream,  &arcRuntimeIR_getStdoutStream,
-    &arcRuntimeIR_getStderrStream, &arcRuntimeIR_swapTraceBuffer};
+static const APICallbacks apiCallbacksGlobal{&arcRuntimeIR_allocInstance,
+                                             &arcRuntimeIR_deleteInstance,
+                                             &arcRuntimeIR_initialize,
+                                             &arcRuntimeIR_eval,
+                                             &arcRuntimeIR_run,
+                                             &arcRuntimeIR_finalize,
+                                             &arcRuntimeIR_format,
+                                             &arcRuntimeIR_formatToStream,
+                                             &arcRuntimeIR_getStdoutStream,
+                                             &arcRuntimeIR_getStderrStream,
+                                             &arcRuntimeIR_swapTraceBuffer};
 
 const APICallbacks &getArcRuntimeAPICallbacks() { return apiCallbacksGlobal; }
 

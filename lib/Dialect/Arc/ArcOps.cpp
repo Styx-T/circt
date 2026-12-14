@@ -610,6 +610,7 @@ ParseResult SimInstantiateOp::parse(OpAsmParser &parser,
     return failure();
 
   result.addRegion(std::move(body));
+  result.addTypes(parser.getBuilder().getI64Type());
   return success();
 }
 
@@ -722,6 +723,15 @@ LogicalResult SimStepOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
     return failure();
 
   return success();
+}
+
+//===----------------------------------------------------------------------===//
+// SimRunOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult SimRunOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto modelName = getInstance().getType().getModel().getAttr();
+  return success(getSupportedModuleOp(symbolTable, getOperation(), modelName));
 }
 
 //===----------------------------------------------------------------------===//

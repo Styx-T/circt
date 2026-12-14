@@ -62,6 +62,22 @@ LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
 // CHIRRTL to Low FIRRTL
 //===----------------------------------------------------------------------===//
 
+/// Add the passes that collect metadata about, or restructure, the hierarchy
+/// below the DUT.
+static void addDesignMetadataPasses(mlir::OpPassManager &cpm,
+                                    const firtool::FirtoolOptions &opt) {
+  cpm.addPass(firrtl::createAddSeqMemPorts());
+
+  cpm.addPass(firrtl::createCreateSiFiveMetadata(
+      {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
+       /*replSeqMemFile=*/opt.getReplaceSequentialMemoriesFile().str()}));
+
+  // This pass must be run after InjectDUTHierarchy.
+  //
+  // TODO: This pass should be deleted along with InjectDUTHierarchy.
+  cpm.addPass(firrtl::createExtractInstances());
+}
+
 static LogicalResult
 addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
                                    const firtool::FirtoolOptions &opt) {
@@ -187,16 +203,10 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
   if (!opt.shouldDisableOptimization())
     cpm.addPass(firrtl::createIMConstProp());
 
-  cpm.addPass(firrtl::createAddSeqMemPorts());
-
-  cpm.addPass(firrtl::createCreateSiFiveMetadata(
-      {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
-       /*replSeqMemFile=*/opt.getReplaceSequentialMemoriesFile().str()}));
-
-  // This pass must be run after InjectDUTHierarchy.
-  //
-  // TODO: This pass should be deleted along with InjectDUTHierarchy.
-  cpm.addPass(firrtl::createExtractInstances());
+  // These passes need the whole design below the DUT.
+  // When linking, they run once on the linked circuit instead.
+  if (!opt.shouldLinkLowFIRRTL())
+    addDesignMetadataPasses(cpm, opt);
 
   // Run SymbolDCE as late as possible, but before InnerSymbolDCE. This is for
   // hierpathop's and just for general cleanup.
@@ -238,6 +248,50 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
 LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
                                                   const FirtoolOptions &opt) {
   return addCHIRRTLToLowFIRRTLCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
+}
+
+//===----------------------------------------------------------------------===//
+// Link Low FIRRTL
+//===----------------------------------------------------------------------===//
+
+LogicalResult firtool::populateLinkLowFIRRTL(mlir::PassManager &pm,
+                                             const FirtoolOptions &opt,
+                                             StringRef baseCircuitName) {
+  assert(opt.shouldLinkLowFIRRTL() &&
+         "the pipeline before the link must have been built for linking");
+  bool optimize =
+      opt.shouldLinkTimeOptimize() && !opt.shouldDisableOptimization();
+  pm.addPass(firrtl::createLinkCircuits(
+      {/*baseCircuitName=*/baseCircuitName.str(), /*noMangle=*/false,
+       /*internalize=*/optimize}));
+
+  auto &cpm = pm.nest<firrtl::CircuitOp>();
+
+  // Each circuit was checked in isolation, with extmodules standing in for
+  // definitions in other circuits.
+  // Re-run the checks whose verdict can change once the definitions are
+  // linked in.
+  cpm.addPass(firrtl::createCheckRecursiveInstantiation());
+  cpm.addPass(firrtl::createCheckLayers());
+  cpm.addPass(firrtl::createCheckCombLoops());
+
+  addDesignMetadataPasses(cpm, opt);
+
+  cpm.addPass(mlir::createSymbolDCEPass());
+  cpm.addPass(firrtl::createInnerSymbolDCE());
+
+  // The modules other inputs define are now private, so constants and dead
+  // ports propagate across the former input boundaries.
+  // Dedup and the Inliner do not run again: dedup groups and inline
+  // annotations were consumed per input, and register randomization was
+  // already laid out per module.
+  if (optimize) {
+    cpm.addPass(firrtl::createIMConstProp());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+    cpm.addPass(firrtl::createIMDeadCodeElim());
+  }
+
+  return success();
 }
 
 //===----------------------------------------------------------------------===//
@@ -836,6 +890,12 @@ public:
       "inline-input-only-modules", llvm::cl::desc("Inline input-only modules"),
       llvm::cl::init(false)};
 
+  llvm::cl::opt<bool> linkTimeOptimize{
+      "link-time-optimize",
+      llvm::cl::desc("When linking several inputs, make the public modules of "
+                     "all but the first private and optimize across inputs"),
+      llvm::cl::init(false)};
+
   llvm::cl::opt<firtool::FirtoolOptions::DomainMode> domainMode{
       "domain-mode", llvm::cl::desc("Enable domain inference and checking"),
       llvm::cl::init(firtool::FirtoolOptions::DomainMode::Disable),
@@ -914,7 +974,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       disableWireElimination(false), lintStaticAsserts(true),
       lintXmrsInDesign(true), emitAllBindFiles(false),
       inlineInputOnlyModules(false), domainMode(DomainMode::Disable),
-      stripDomain(true) {
+      stripDomain(true), linkLowFIRRTL(false), linkTimeOptimize(false) {
   if (!clOptions.isConstructed())
     return;
   outputFilename = clOptions->outputFilename;
@@ -965,6 +1025,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
   lintXmrsInDesign = clOptions->lintXmrsInDesign;
   emitAllBindFiles = clOptions->emitAllBindFiles;
   inlineInputOnlyModules = clOptions->inlineInputOnlyModules;
+  linkTimeOptimize = clOptions->linkTimeOptimize;
   domainMode = clOptions->domainMode;
   stripDomain = clOptions->stripDomain;
   skippedDomains.assign(clOptions->skippedDomains.begin(),

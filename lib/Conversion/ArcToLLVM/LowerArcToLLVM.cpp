@@ -82,22 +82,6 @@ struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   }
 };
 
-struct AllocStorageOpLowering
-    : public OpConversionPattern<arc::AllocStorageOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::AllocStorageOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto type = typeConverter->convertType(op.getType());
-    if (!op.getOffset().has_value())
-      return failure();
-    rewriter.replaceOpWithNewOp<LLVM::GEPOp>(op, type, rewriter.getI8Type(),
-                                             adaptor.getInput(),
-                                             LLVM::GEPArg(*op.getOffset()));
-    return success();
-  }
-};
-
 template <class ConcreteOp>
 struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
   using OpConversionPattern<ConcreteOp>::OpConversionPattern;
@@ -516,18 +500,21 @@ struct SimInstantiateOpLowering
       LLVM::LifetimeEndOp::create(rewriter, loc, runtimeArgs);
 
     // Run the instance through its lifecycle. The runtime calls the model's
-    // initial and final functions.
-    LLVM::CallOp::create(rewriter, loc, TypeRange{},
+    // initial and final functions and reports the termination status.
+    auto i64Ty = rewriter.getI64Type();
+    LLVM::CallOp::create(rewriter, loc, {i64Ty},
                          runtime::APICallbacks::symNameInitialize, {allocated});
     rewriter.inlineBlockBefore(&adaptor.getBody().getBlocks().front(), op,
                                {allocated});
-    LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                         runtime::APICallbacks::symNameFinalize, {allocated});
+    auto status = LLVM::CallOp::create(rewriter, loc, {i64Ty},
+                                       runtime::APICallbacks::symNameFinalize,
+                                       {allocated})
+                      .getResult();
     LLVM::CallOp::create(rewriter, loc, TypeRange{},
                          runtime::APICallbacks::symNameDeleteInstance,
                          {allocated});
 
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, status);
     return success();
   }
 };
@@ -597,9 +584,11 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    LLVM::CallOp::create(rewriter, op.getLoc(), TypeRange{},
-                         runtime::APICallbacks::symNameEval,
-                         {adaptor.getInstance()});
+    auto status =
+        LLVM::CallOp::create(rewriter, op.getLoc(), {rewriter.getI64Type()},
+                             runtime::APICallbacks::symNameEval,
+                             {adaptor.getInstance()})
+            .getResult();
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
@@ -613,7 +602,21 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
                                 newTime);
     }
 
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, status);
+    return success();
+  }
+};
+
+/// Lowers `arc.sim.run` to a call of the runtime's run function.
+struct SimRunOpLowering : public OpConversionPattern<arc::SimRunOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arc::SimRunOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const final {
+    rewriter.replaceOpWithNewOp<LLVM::CallOp>(
+        op, TypeRange{rewriter.getI64Type()}, runtime::APICallbacks::symNameRun,
+        ValueRange{adaptor.getInstance()});
     return success();
   }
 };
@@ -1839,7 +1842,6 @@ void LowerArcToLLVMPass::runOnOperation() {
     AllocStateLikeOpLowering<arc::AllocStateOp>,
     AllocStateLikeOpLowering<arc::RootInputOp>,
     AllocStateLikeOpLowering<arc::RootOutputOp>,
-    AllocStorageOpLowering,
     AsContextOpLowering,
     ClockGateOpLowering,
     ClockInvOpLowering,
@@ -1894,7 +1896,7 @@ void LowerArcToLLVMPass::runOnOperation() {
 
   patterns.add<SimInstantiateOpLowering, SimSetInputOpLowering,
                SimGetPortOpLowering>(converter, &getContext(), modelMap);
-  patterns.add<SimStepOpLowering>(converter, &getContext());
+  patterns.add<SimStepOpLowering, SimRunOpLowering>(converter, &getContext());
 
   // Apply the conversion.
   ConversionConfig config;

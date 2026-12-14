@@ -43,11 +43,14 @@ public:
   }
 
   /// Run the model's initial function. See `arcRuntimeInitialize`.
-  void initialize();
+  uint64_t initialize();
   /// Run the model's eval function. See `arcRuntimeEval`.
-  void eval();
+  uint64_t eval();
+  /// Run the model's eval function at each scheduled wakeup until the
+  /// simulation terminates or goes quiescent. See `arcRuntimeRun`.
+  uint64_t run();
   /// Run the model's final function. See `arcRuntimeFinalize`.
-  void finalize();
+  uint64_t finalize();
   /// Hand the full trace buffer to the encoder and return an empty one.
   ///
   /// The LLVM declaration of `arcRuntimeIR_swapTraceBuffer` marks the state
@@ -57,6 +60,11 @@ public:
   uint64_t *swapTraceBuffer();
 
 private:
+  /// Call one of the model's functions and record the termination it
+  /// requested, if any.
+  void callModelFn(ArcModelFunction fn);
+  /// Record a step in the trace and call the model's eval function.
+  void evalStep();
   /// Abort with an error mentioning `action` unless the instance has been
   /// initialized and not yet finalized.
   void checkInitialized(const char *action) const;
@@ -86,6 +94,9 @@ private:
   /// Lifecycle phase of the instance.
   enum class Phase { Allocated, Initialized, Finalized };
   Phase phase = Phase::Allocated;
+  /// Termination status of the simulation. Zero while running; set to the
+  /// status of the first termination and never changed afterwards.
+  uint64_t status = 0;
   std::map<std::string, std::optional<std::string>> arguments;
   /// The path to the instance's working directory. Matches the process
   /// working directory if not provided by a runtime argument.

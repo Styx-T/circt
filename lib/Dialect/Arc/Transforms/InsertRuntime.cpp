@@ -90,16 +90,17 @@ struct DeleteInstanceFunction : public RuntimeFunction {
   }
 };
 
-/// A runtime lifecycle function taking the model state.
+/// A runtime lifecycle function taking the model state and returning the
+/// instance's termination status.
 struct LifecycleFunction : public RuntimeFunction {
   /*
-   void arcRuntimeIR_<name>(uint8_t *modelState);
+   uint64_t arcRuntimeIR_<name>(uint8_t *modelState);
   */
   LifecycleFunction(ImplicitLocOpBuilder &builder, StringRef name) {
     auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    auto voidTy = LLVM::LLVMVoidType::get(builder.getContext());
     llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, name, LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
+        builder, name,
+        LLVM::LLVMFunctionType::get(builder.getI64Type(), {ptrTy}));
     setModelStateArgAttrs(builder, 0, true);
   }
 };
@@ -139,6 +140,7 @@ struct GlobalRuntimeContext {
         allocInstanceFn(globalBuilder), deleteInstanceFn(globalBuilder),
         initializeFn(globalBuilder, runtime::APICallbacks::symNameInitialize),
         evalFn(globalBuilder, runtime::APICallbacks::symNameEval),
+        runFn(globalBuilder, runtime::APICallbacks::symNameRun),
         finalizeFn(globalBuilder, runtime::APICallbacks::symNameFinalize),
         swapTraceBufferFn(globalBuilder) {}
 
@@ -184,11 +186,12 @@ struct GlobalRuntimeContext {
   DeleteInstanceFunction deleteInstanceFn;
   LifecycleFunction initializeFn;
   LifecycleFunction evalFn;
+  LifecycleFunction runFn;
   LifecycleFunction finalizeFn;
   SwapTraceBufferFunction swapTraceBufferFn;
-  const std::array<RuntimeFunction *, 6> apiFunctions = {
-      &allocInstanceFn, &deleteInstanceFn, &initializeFn,
-      &evalFn,          &finalizeFn,       &swapTraceBufferFn};
+  const std::array<RuntimeFunction *, 7> apiFunctions = {
+      &allocInstanceFn, &deleteInstanceFn, &initializeFn,     &evalFn,
+      &runFn,           &finalizeFn,       &swapTraceBufferFn};
 
   // Maps model symbol name to model context
   SmallDenseMap<StringAttr, std::unique_ptr<RuntimeModelContext>> models;
@@ -517,13 +520,14 @@ LogicalResult GlobalRuntimeContext::buildRuntimeModelOps() {
 
 // Lower the model and all of its instances
 LogicalResult RuntimeModelContext::lower() {
-  // The `arc.sim.instantiate` and `arc.sim.step` lowerings call the runtime's
-  // allocation and lifecycle functions for instances with a runtime model.
+  // The `arc.sim.instantiate`, `arc.sim.step`, and `arc.sim.run` lowerings call
+  // the runtime's allocation and lifecycle functions for instances with a
+  // runtime model.
   auto &ctx = globalContext;
   if (!instances.empty())
-    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 5>{
+    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 6>{
              &ctx.allocInstanceFn, &ctx.deleteInstanceFn, &ctx.initializeFn,
-             &ctx.evalFn, &ctx.finalizeFn})
+             &ctx.evalFn, &ctx.runFn, &ctx.finalizeFn})
       fn->used = true;
   return insertTraceInstrumentation();
 }
